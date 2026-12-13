@@ -21,11 +21,25 @@ public static class AdminUserOrgGovernanceService
         if (!gate.IsSuccess)
             return FailUser(gate.Error!);
 
+        if (target.PlatformRole == ActorRole.SiteSupervisor)
+        {
+            return AdminGovernanceResult<AccountRestrictionResult>.Fail(
+                AdminGovernanceErrorCode.UnauthorizedWrite,
+                "Site Supervisor accounts are managed exclusively by their Contractor Organisation (ContractorPM). Platform Admin has read-only oversight.");
+        }
+
         if (target.UserId == actor.UserId)
         {
             return AdminGovernanceResult<AccountRestrictionResult>.Fail(
                 AdminGovernanceErrorCode.SelfRestrictionDenied,
                 "Admin cannot suspend their own privileged account.");
+        }
+
+        if (target.PlatformRole == ActorRole.SiteSupervisor)
+        {
+            return AdminGovernanceResult<AccountRestrictionResult>.Fail(
+                AdminGovernanceErrorCode.UnauthorizedWrite,
+                "Site Supervisor accounts are managed exclusively by their Contractor Organisation (ContractorPM). Platform Admin has read-only oversight.");
         }
 
         var version = EnsureUserVersion(target, expectedRowVersion);
@@ -84,6 +98,13 @@ public static class AdminUserOrgGovernanceService
         var gate = PlatformRoleScopePolicy.EnsureCanGovernAccounts(actor, actorAccountStatus);
         if (!gate.IsSuccess)
             return FailUser(gate.Error!);
+
+        if (target.PlatformRole == ActorRole.SiteSupervisor)
+        {
+            return AdminGovernanceResult<AccountRestrictionResult>.Fail(
+                AdminGovernanceErrorCode.UnauthorizedWrite,
+                "Site Supervisor accounts are managed exclusively by their Contractor Organisation (ContractorPM). Platform Admin has read-only oversight.");
+        }
 
         var version = EnsureUserVersion(target, expectedRowVersion);
         if (!version.IsSuccess)

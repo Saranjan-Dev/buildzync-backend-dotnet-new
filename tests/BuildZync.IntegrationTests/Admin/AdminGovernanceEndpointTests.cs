@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BuildZync.Api.Endpoints.ActiveProject;
@@ -75,8 +75,8 @@ public class AdminGovernanceEndpointTests
         AddActor(client, SyntheticFixtureIds.AdminUserId);
 
         var suspend = await client.PostAsJsonAsync(
-            $"/v1/admin/users/{SyntheticFixtureIds.SupervisorUserId}/suspend",
-            new AdminAccountRestrictionRequest("Safety incident investigation", 1));
+            $"/v1/admin/users/{SyntheticFixtureIds.OwnerUserId}/suspend",
+            new AdminAccountRestrictionRequest("Compliance investigation", 1));
         var suspendBody = await suspend.Content.ReadAsStringAsync();
         Assert.True(suspend.StatusCode == HttpStatusCode.OK, suspendBody);
         Assert.Equal(
@@ -84,7 +84,7 @@ public class AdminGovernanceEndpointTests
             JsonSerializer.Deserialize<AdminUserDirectoryItemDto>(suspendBody, JsonOptions)!.AccountStatus);
 
         var reactivate = await client.PostAsJsonAsync(
-            $"/v1/admin/users/{SyntheticFixtureIds.SupervisorUserId}/reactivate",
+            $"/v1/admin/users/{SyntheticFixtureIds.OwnerUserId}/reactivate",
             new AdminAccountRestrictionRequest("Investigation cleared", 2));
         var reactivateBody = await reactivate.Content.ReadAsStringAsync();
         Assert.True(reactivate.StatusCode == HttpStatusCode.OK, reactivateBody);
@@ -93,11 +93,28 @@ public class AdminGovernanceEndpointTests
             JsonSerializer.Deserialize<AdminUserDirectoryItemDto>(reactivateBody, JsonOptions)!.AccountStatus);
 
         var audit = await client.GetAsync(
-            $"/v1/admin/audit?subjectId={SyntheticFixtureIds.SupervisorUserId}");
+            $"/v1/admin/audit?subjectId={SyntheticFixtureIds.OwnerUserId}");
         var auditBody = await audit.Content.ReadAsStringAsync();
         Assert.True(audit.StatusCode == HttpStatusCode.OK, auditBody);
         using var doc = JsonDocument.Parse(auditBody);
         Assert.True(doc.RootElement.GetArrayLength() >= 2);
+    }
+
+    [Fact]
+    public async Task Admin_Cannot_Suspend_SiteSupervisor()
+    {
+        await using var factory = CreateFixtureHost();
+        using var client = CreateClient(factory);
+        AddActor(client, SyntheticFixtureIds.AdminUserId);
+
+        var response = await client.PostAsJsonAsync(
+            $"/v1/admin/users/{SyntheticFixtureIds.SupervisorUserId}/suspend",
+            new AdminAccountRestrictionRequest("Attempted admin suspend of contractor staff", 1));
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains(
+            "ADM_UNAUTHORIZED_WRITE",
+            await response.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal);
     }
 
     [Fact]

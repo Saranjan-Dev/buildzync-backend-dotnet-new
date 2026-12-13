@@ -473,11 +473,11 @@ public sealed class AccountLifecycleTests
         Assert.False(blockedByB.Success);
         Assert.Contains("another contracting firm", blockedByB.ErrorMessage, StringComparison.OrdinalIgnoreCase);
 
-        // 3. Firm A revokes adam -> suspended & sessions invalidated.
+        // 3. Firm A revokes adam -> deactivated (Option A: distinct from Admin suspension) & sessions invalidated.
         var revoked = await regService.RevokeStaffAccessAsync(pmA.Id, supId, "Released from Firm A project", now);
         Assert.True(revoked.Success);
-        var suspendedAdam = await db.Users.SingleAsync(u => u.Id == supId);
-        Assert.Equal(AccountStates.Suspended, suspendedAdam.AccountState);
+        var deactivatedAdam = await db.Users.SingleAsync(u => u.Id == supId);
+        Assert.Equal(AccountStates.Deactivated, deactivatedAdam.AccountState);
 
         // 4. Now Firm B invites adam.sup@gmail.com -> succeeds, and adam re-activates with SAME name & password.
         var invB = await regService.CreateStaffInvitationAsync(

@@ -927,6 +927,13 @@ public sealed class ContractorRegistrationService(
 
         var normalizedEmail = invitation.Email.Trim().ToLowerInvariant();
         var existingUser = await workspace.FindUserByEmailAsync(normalizedEmail, cancellationToken);
+        if (existingUser is not null && string.Equals(existingUser.AccountState, AccountStates.Suspended, StringComparison.Ordinal))
+        {
+            return Reject(
+                ContractorRegistrationRejection.AccountSuspendedOrInactive,
+                "This account is suspended by Platform Administration and cannot be reactivated via staff invitation.");
+        }
+
         if (existingUser is not null && existingUser.AccountState == AccountStates.Active)
         {
             var msg = string.Equals(existingUser.AccountCategory, AccountCategories.SiteSupervisor, StringComparison.Ordinal)
@@ -1505,9 +1512,22 @@ public sealed class ContractorRegistrationService(
         var existingUser = await workspace.FindUserByEmailAsync(normalizedEmail, cancellationToken);
         if (existingUser is not null)
         {
+            if (string.Equals(existingUser.AccountState, AccountStates.Suspended, StringComparison.Ordinal))
+            {
+                return (
+                    false,
+                    ContractorRegistrationRejection.AccountSuspendedOrInactive,
+                    null,
+                    null,
+                    Array.Empty<BuildZync.Domain.Modules.Projects.Project>(),
+                    "This account is suspended by Platform Administration and cannot be re-invited.",
+                    null);
+            }
+
             var isRevokedSupervisor =
                 string.Equals(existingUser.AccountCategory, AccountCategories.SiteSupervisor, StringComparison.Ordinal)
-                && !string.Equals(existingUser.AccountState, AccountStates.Active, StringComparison.Ordinal);
+                && (string.Equals(existingUser.AccountState, AccountStates.Deactivated, StringComparison.Ordinal)
+                    || string.Equals(existingUser.AccountState, AccountStates.Pending, StringComparison.Ordinal));
             if (!isRevokedSupervisor)
             {
                 var msg = string.Equals(existingUser.AccountCategory, AccountCategories.SiteSupervisor, StringComparison.Ordinal)
@@ -1727,7 +1747,7 @@ public sealed class ContractorRegistrationService(
         var user = await workspace.FindUserByIdAsync(userId, cancellationToken);
         if (user is not null && string.Equals(user.OrganisationId, orgId, StringComparison.Ordinal))
         {
-            user.AccountState = AccountStates.Suspended;
+            user.AccountState = AccountStates.Deactivated;
             user.TokenVersion++;
             await workspace.RevokeActiveSessionsAsync(user.Id, now, cancellationToken);
         }

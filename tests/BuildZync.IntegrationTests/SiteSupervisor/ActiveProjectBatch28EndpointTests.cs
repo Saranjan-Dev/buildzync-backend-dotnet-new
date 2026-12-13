@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BuildZync.Api.Endpoints.ActiveProject;
@@ -88,8 +88,16 @@ public class ActiveProjectBatch28EndpointTests
 
         using var admin = CreateClient(factory);
         AddActor(admin, SyntheticFixtureIds.AdminUserId);
-        var restrict = await admin.PostAsJsonAsync(
+
+        // Option A: Admin cannot restrict contractor-managed SiteSupervisors directly
+        var supervisorRestrict = await admin.PostAsJsonAsync(
             $"/v1/admin/users/{SyntheticFixtureIds.SupervisorUserId}/restrict",
+            new AdminAccountRestrictionRequest("Batch28 supervisor denied", 1));
+        Assert.Equal(HttpStatusCode.Forbidden, supervisorRestrict.StatusCode);
+
+        // Admin can restrict Admin-governed accounts (ProjectOwner / ContractorPM)
+        var restrict = await admin.PostAsJsonAsync(
+            $"/v1/admin/users/{SyntheticFixtureIds.OwnerUserId}/restrict",
             new AdminAccountRestrictionRequest("Batch28 synonym restrict", 1));
         Assert.True(restrict.StatusCode == HttpStatusCode.OK, await restrict.Content.ReadAsStringAsync());
 

@@ -1383,7 +1383,9 @@ public sealed class EfAgreementLifecycleService(
         db.ChangeTracker.Clear();
         var outbox = await db.Set<ProjectActivationOutboxEvent>()
             .FirstOrDefaultAsync(e => e.EventId == eventId, cancellationToken);
-        if (outbox is null || outbox.PublishedAt is not null)
+        if (outbox is null
+            || outbox.PublishedAt is not null
+            || outbox.DeliveryAttempts >= ProjectActivationOutboxDispatcher.MaxDeliveryAttempts)
         {
             return;
         }

@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BuildZync.Api.Endpoints.ActiveProject;
@@ -50,7 +50,7 @@ public class ActiveProjectBatch26EndpointTests
             JsonSerializer.Deserialize<AdminOrganisationDirectoryItemDto>(orgBody, JsonOptions)!.OrganisationId);
 
         var suspend = await admin.PostAsJsonAsync(
-            $"/v1/admin/users/{SyntheticFixtureIds.SupervisorUserId}/suspend",
+            $"/v1/admin/users/{SyntheticFixtureIds.OwnerUserId}/suspend",
             new AdminAccountRestrictionRequest("Batch26 audit seed", 1));
         Assert.True(suspend.StatusCode == HttpStatusCode.OK, await suspend.Content.ReadAsStringAsync());
 

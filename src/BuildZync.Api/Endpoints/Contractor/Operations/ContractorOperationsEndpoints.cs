@@ -202,10 +202,14 @@ public static class ContractorOperationsEndpoints
         var tasks = await db.Set<ProjectTask>().AsNoTracking().Where(t => projIds.Contains(t.ProjectId)).ToListAsync(ct);
 
         var isSupervisor = actor.Role == ActorRole.SiteSupervisor;
+        var todayUtc = DateOnly.FromDateTime(DateTime.UtcNow);
         var openInvitations = isSupervisor
             ? new List<TenderInvitation>()
             : await db.Set<TenderInvitation>().AsNoTracking()
-                .Where(i => i.OrgId == orgId && (i.Status == "Invited" || i.Status == "Accepted"))
+                .Where(i => i.OrgId == orgId
+                    && (i.Status == "Invited" || i.Status == "Accepted")
+                    && !projIds.Contains(i.ProjectId)
+                    && i.SubmissionDeadline >= todayUtc)
                 .OrderBy(i => i.SubmissionDeadline)
                 .ToListAsync(ct);
         var pendingAgreements = isSupervisor
@@ -274,7 +278,7 @@ public static class ContractorOperationsEndpoints
                 title = isDirect ? $"Direct 1-on-1 Request: {inv.TenderTitle}" : $"Tender Invite: {inv.TenderTitle}",
                 subtitle = $"Closes {inv.SubmissionDeadline:dd MMM yyyy}",
                 actionLabel = "Respond Now",
-                route = "/contractor/tenders",
+                route = $"/contractor/tenders/{inv.Id}",
                 tone = "emerald",
                 icon = "tender"
             });
@@ -827,8 +831,8 @@ public static class ContractorOperationsEndpoints
         }
 
         // Model 1 clean-cut: if this SiteSupervisor has zero remaining active project assignments,
-        // suspend their account, invalidate tokens/sessions, and revoke organisation membership so they
-        // are immediately signed out instead of landing on an empty dashboard (and can be re-invited later).
+        // deactivate their account (distinct from Admin governance suspension), invalidate tokens/sessions,
+        // and revoke organisation membership so they are immediately signed out (and can be re-invited by ContractorPM).
         var hasOtherActiveAssignments = await db.Set<StaffAssignment>()
             .AsNoTracking()
             .AnyAsync(a => a.Id != row.Id && a.UserId == row.UserId && a.IsActive, ct);
@@ -838,7 +842,7 @@ public static class ContractorOperationsEndpoints
             if (targetUser is not null
                 && string.Equals(targetUser.AccountCategory, AccountCategories.SiteSupervisor, StringComparison.Ordinal))
             {
-                targetUser.AccountState = AccountStates.Suspended;
+                targetUser.AccountState = AccountStates.Deactivated;
                 targetUser.TokenVersion++;
 
                 var activeSessions = await db.Set<AuthSession>()

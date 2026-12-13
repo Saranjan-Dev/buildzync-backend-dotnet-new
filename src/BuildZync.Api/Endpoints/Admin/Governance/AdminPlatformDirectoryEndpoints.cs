@@ -339,6 +339,19 @@ public static class AdminPlatformDirectoryEndpoints
             }, statusCode: 403);
         }
 
+        if (string.Equals(user.AccountCategory, AccountCategories.SiteSupervisor, StringComparison.Ordinal)
+            || string.Equals(user.AccountCategory, "SiteEngineer", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.Json(new
+            {
+                title = "Managed by Contractor Organisation",
+                status = 403,
+                code = "ADM_TENANT_STAFF_RESTRICTED_TO_CONTRACTOR",
+                errorCode = "ADM_TENANT_STAFF_RESTRICTED_TO_CONTRACTOR",
+                detail = "Site Supervisor accounts are managed exclusively by their Contractor Organisation (ContractorPM). Platform Admin has read-only oversight; suspend the Contractor Organisation instead if platform-level enforcement is required."
+            }, statusCode: 403);
+        }
+
         var currentRowVersion = Math.Max(1, user.TokenVersion);
         var ifMatchRaw = httpContext.Request.Headers.IfMatch.FirstOrDefault()?.Trim().Trim('"');
         var expectedVersion = int.TryParse(ifMatchRaw, out var headerVersion)
