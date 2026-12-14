@@ -78,6 +78,14 @@ public interface ITrilingualAiStore
     Task<VisualMilestonePrecheckResponse?> FindSavedTaskVisualPrecheckAsync(string projectId, string taskId, CancellationToken cancellationToken) =>
         Task.FromResult<VisualMilestonePrecheckResponse?>(null);
 
+    Task<string?> FindCachedOutputJsonAsync(
+        string projectId,
+        string outputKind,
+        string promptVersion,
+        string cacheKey,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<string?>(null);
+
     Task SaveVoiceTranscriptAsync(AiJobRun job, AiVoiceTranscript transcript, CancellationToken cancellationToken);
 
     Task SaveGeneratedOutputAsync(AiJobRun job, AiGeneratedOutput output, CancellationToken cancellationToken);

@@ -19,6 +19,8 @@ public class GeminiOptions
 
     public int TimeoutSeconds { get; set; } = 30;
 
+    public int DefaultMaxOutputTokens { get; set; } = 1024;
+
     public bool Enabled { get; set; } = true;
 }
 
@@ -61,6 +63,23 @@ public class GeminiApiClient : IGeminiApiClient
             audioBase64,
             audioMimeType,
             mediaAttachments: null,
+            maxOutputTokens: null,
+            cancellationToken);
+
+    public Task<string?> GenerateContentAsync(
+        string prompt,
+        string? systemInstruction,
+        string? audioBase64,
+        string? audioMimeType,
+        IReadOnlyList<GeminiInlineMedia>? mediaAttachments,
+        CancellationToken cancellationToken = default) =>
+        GenerateContentAsync(
+            prompt,
+            systemInstruction,
+            audioBase64,
+            audioMimeType,
+            mediaAttachments,
+            maxOutputTokens: null,
             cancellationToken);
 
     public async Task<string?> GenerateContentAsync(
@@ -69,6 +88,7 @@ public class GeminiApiClient : IGeminiApiClient
         string? audioBase64,
         string? audioMimeType,
         IReadOnlyList<GeminiInlineMedia>? mediaAttachments,
+        int? maxOutputTokens,
         CancellationToken cancellationToken = default)
     {
         _lastErrorMessage = null;
@@ -113,6 +133,10 @@ public class GeminiApiClient : IGeminiApiClient
 
             parts.Add(new { text = prompt });
 
+            var effectiveMaxOutputTokens = maxOutputTokens is > 0
+                ? maxOutputTokens.Value
+                : (_options.DefaultMaxOutputTokens > 0 ? _options.DefaultMaxOutputTokens : 1024);
+
             object payload;
             if (!string.IsNullOrWhiteSpace(systemInstruction))
             {
@@ -131,7 +155,8 @@ public class GeminiApiClient : IGeminiApiClient
                     },
                     generationConfig = new
                     {
-                        temperature = 0.2
+                        temperature = 0.2,
+                        maxOutputTokens = effectiveMaxOutputTokens
                     }
                 };
             }
@@ -145,7 +170,8 @@ public class GeminiApiClient : IGeminiApiClient
                     },
                     generationConfig = new
                     {
-                        temperature = 0.2
+                        temperature = 0.2,
+                        maxOutputTokens = effectiveMaxOutputTokens
                     }
                 };
             }

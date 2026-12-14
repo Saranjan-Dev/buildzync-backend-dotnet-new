@@ -25,4 +25,14 @@ public interface IGeminiApiClient
         IReadOnlyList<GeminiInlineMedia>? mediaAttachments,
         CancellationToken cancellationToken = default) =>
         GenerateContentAsync(prompt, systemInstruction, audioBase64, audioMimeType, cancellationToken);
+
+    Task<string?> GenerateContentAsync(
+        string prompt,
+        string? systemInstruction,
+        string? audioBase64,
+        string? audioMimeType,
+        IReadOnlyList<GeminiInlineMedia>? mediaAttachments,
+        int? maxOutputTokens,
+        CancellationToken cancellationToken = default) =>
+        GenerateContentAsync(prompt, systemInstruction, audioBase64, audioMimeType, mediaAttachments, cancellationToken);
 }

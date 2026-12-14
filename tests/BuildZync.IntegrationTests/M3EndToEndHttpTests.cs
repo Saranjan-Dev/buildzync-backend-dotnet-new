@@ -34,7 +34,10 @@ public sealed class M3EndToEndHttpTests
     private const string ModelOnlyConnection =
         "Host=127.0.0.1;Port=9;Database=buildzync_model_check;Username=model;Password=unused";
 
-    private static readonly DateTimeOffset Now = new(2026, 11, 28, 11, 0, 0, TimeSpan.Zero);
+    private static DateTimeOffset Now => DateTimeOffset.UtcNow;
+    private static DateOnly FutureDeadline => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(14));
+    private static DateOnly FutureStart => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30));
+    private static DateOnly FutureEnd => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(330));
 
     [Fact]
     public async Task Selection_return_revision_dual_confirm_activation_and_idempotent_outbox_work_end_to_end()
@@ -337,7 +340,7 @@ public sealed class M3EndToEndHttpTests
             {
                 Id = "inv_m3_c", TenderRoundId = "rnd_m3_1", ProjectId = "prj_m3_1", OrgId = "org_m3_c",
                 InvitedByUserId = "usr_m3_owner", TenderTitle = "M3", TenderRefNo = "TND-M3-C",
-                Status = "Invited", SubmissionDeadline = new DateOnly(2026, 12, 20), CreatedAt = Now, UpdatedAt = Now
+                Status = "Invited", SubmissionDeadline = FutureDeadline, CreatedAt = Now, UpdatedAt = Now
             });
             await db.SaveChangesAsync();
         }
@@ -484,37 +487,37 @@ public sealed class M3EndToEndHttpTests
             Status = "Open", SubmissionDeadlineAt = Now.AddDays(14), ScopeVersion = 1, CreatedAt = Now
         });
         db.Set<TenderInvitation>().AddRange(
-            new TenderInvitation { Id = "inv_m3_a", TenderRoundId = "rnd_m3_1", ProjectId = "prj_m3_1", OrgId = "org_m3_a", InvitedByUserId = "usr_m3_owner", TenderTitle = "M3", TenderRefNo = "TND-M3-A", Status = "Accepted", SubmissionDeadline = new DateOnly(2026, 12, 20), CreatedAt = Now, UpdatedAt = Now },
-            new TenderInvitation { Id = "inv_m3_b", TenderRoundId = "rnd_m3_1", ProjectId = "prj_m3_1", OrgId = "org_m3_b", InvitedByUserId = "usr_m3_owner", TenderTitle = "M3", TenderRefNo = "TND-M3-B", Status = "Accepted", SubmissionDeadline = new DateOnly(2026, 12, 20), CreatedAt = Now, UpdatedAt = Now });
+            new TenderInvitation { Id = "inv_m3_a", TenderRoundId = "rnd_m3_1", ProjectId = "prj_m3_1", OrgId = "org_m3_a", InvitedByUserId = "usr_m3_owner", TenderTitle = "M3", TenderRefNo = "TND-M3-A", Status = "Accepted", SubmissionDeadline = FutureDeadline, CreatedAt = Now, UpdatedAt = Now },
+            new TenderInvitation { Id = "inv_m3_b", TenderRoundId = "rnd_m3_1", ProjectId = "prj_m3_1", OrgId = "org_m3_b", InvitedByUserId = "usr_m3_owner", TenderTitle = "M3", TenderRefNo = "TND-M3-B", Status = "Accepted", SubmissionDeadline = FutureDeadline, CreatedAt = Now, UpdatedAt = Now });
         db.Set<Quotation>().AddRange(
             new Quotation
             {
                 Id = "qte_a_v1", TenderInvitationId = "inv_m3_a", ProjectId = "prj_m3_1", OrgId = "org_m3_a", SubmittedByUserId = "usr_m3_pm_a",
                 QuotationRefNo = "Q-A-1", TotalBidMinorUnits = 2_600_000L, ProposedDurationMonths = 10, PaymentTermsText = "Milestone",
-                ValidityDays = 30, Status = QuotationStatuses.Submitted, VersionNo = 1, ProposedStartDate = new DateOnly(2027, 1, 1),
-                EstimatedCompletionDate = new DateOnly(2027, 11, 1), CreatedAt = Now.AddHours(-2), UpdatedAt = Now.AddHours(-2), SubmittedAt = Now.AddHours(-2)
+                ValidityDays = 30, Status = QuotationStatuses.Submitted, VersionNo = 1, ProposedStartDate = FutureStart,
+                EstimatedCompletionDate = FutureEnd, CreatedAt = Now.AddHours(-2), UpdatedAt = Now.AddHours(-2), SubmittedAt = Now.AddHours(-2)
             },
             new Quotation
             {
                 Id = "qte_a_v2", TenderInvitationId = "inv_m3_a", ProjectId = "prj_m3_1", OrgId = "org_m3_a", SubmittedByUserId = "usr_m3_pm_a",
                 QuotationRefNo = "Q-A-2", TotalBidMinorUnits = 2_450_000L, ProposedDurationMonths = 10, PaymentTermsText = "Milestone",
                 ValidityDays = 30, Status = QuotationStatuses.Submitted, VersionNo = 2, SupersedesQuotationId = "qte_a_v1",
-                ProposedStartDate = new DateOnly(2027, 1, 1), EstimatedCompletionDate = new DateOnly(2027, 11, 1),
+                ProposedStartDate = FutureStart, EstimatedCompletionDate = FutureEnd,
                 CreatedAt = Now.AddHours(-1), UpdatedAt = Now.AddHours(-1), SubmittedAt = Now.AddHours(-1)
             },
             new Quotation
             {
                 Id = "qte_b_sub", TenderInvitationId = "inv_m3_b", ProjectId = "prj_m3_1", OrgId = "org_m3_b", SubmittedByUserId = "usr_m3_pm_b",
                 QuotationRefNo = "Q-B-1", TotalBidMinorUnits = 2_700_000L, ProposedDurationMonths = 11, PaymentTermsText = "Milestone",
-                ValidityDays = 30, Status = QuotationStatuses.Submitted, VersionNo = 1, ProposedStartDate = new DateOnly(2027, 1, 1),
-                EstimatedCompletionDate = new DateOnly(2027, 12, 1), CreatedAt = Now.AddHours(-1), UpdatedAt = Now.AddHours(-1), SubmittedAt = Now.AddHours(-1)
+                ValidityDays = 30, Status = QuotationStatuses.Submitted, VersionNo = 1, ProposedStartDate = FutureStart,
+                EstimatedCompletionDate = FutureEnd.AddDays(30), CreatedAt = Now.AddHours(-1), UpdatedAt = Now.AddHours(-1), SubmittedAt = Now.AddHours(-1)
             },
             new Quotation
             {
                 Id = "qte_draft_b", TenderInvitationId = "inv_m3_b", ProjectId = "prj_m3_1", OrgId = "org_m3_b", SubmittedByUserId = "usr_m3_pm_b",
                 QuotationRefNo = "Q-B-2", TotalBidMinorUnits = 2_500_000L, ProposedDurationMonths = 11, PaymentTermsText = "Draft",
-                ValidityDays = 30, Status = QuotationStatuses.Draft, VersionNo = 2, ProposedStartDate = new DateOnly(2027, 1, 1),
-                EstimatedCompletionDate = new DateOnly(2027, 12, 1), CreatedAt = Now, UpdatedAt = Now
+                ValidityDays = 30, Status = QuotationStatuses.Draft, VersionNo = 2, ProposedStartDate = FutureStart,
+                EstimatedCompletionDate = FutureEnd.AddDays(30), CreatedAt = Now, UpdatedAt = Now
             });
         db.Set<QuotationLineItem>().AddRange(
             new QuotationLineItem { Id = "qli_a2_1", QuotationId = "qte_a_v2", ItemCode = "01", Description = "Foundation", Unit = "m3", Quantity = 10, RateMinorUnits = 245000, AmountMinorUnits = 2450000, SortOrder = 1 },

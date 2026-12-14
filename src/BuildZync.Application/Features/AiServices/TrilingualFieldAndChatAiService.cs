@@ -215,6 +215,47 @@ public class TrilingualFieldAndChatAiService : ITrilingualFieldAndChatAiService
         textToTranslate = textToTranslate.Trim();
         var targetLocale = NormalizeLocale(request.TargetLocale);
         var sourceLocale = DetectLocale(textToTranslate, request.SourceLocale);
+        var translationCacheKey = ComputeCacheKey($"tr:{targetLocale}:{textToTranslate}");
+
+        // 1b. Check PostgreSQL AiOutputs cache before calling Gemini
+        if (!string.Equals(sourceLocale, targetLocale, StringComparison.OrdinalIgnoreCase))
+        {
+            var cachedJson = await _store.FindCachedOutputJsonAsync(
+                projectId,
+                "ChatTranslation",
+                "v1.0-chat-translation",
+                translationCacheKey,
+                cancellationToken);
+            if (!string.IsNullOrWhiteSpace(cachedJson))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(cachedJson);
+                    if (doc.RootElement.TryGetProperty("translatedText", out var tt) && tt.ValueKind == JsonValueKind.String)
+                    {
+                        var cachedText = tt.GetString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(cachedText))
+                        {
+                            return AiOperationResult<TranslateChatMessageResponse>.Success(new TranslateChatMessageResponse(
+                                JobId: "cache_" + translationCacheKey,
+                                OutputId: "cache_" + translationCacheKey,
+                                ProjectId: projectId,
+                                TranslatedText: cachedText,
+                                OriginalText: textToTranslate,
+                                SourceLocale: sourceLocale,
+                                TargetLocale: targetLocale,
+                                ReviewState: "PendingReview",
+                                HumanReviewRequired: true,
+                                AutoSent: false,
+                                CreatedAt: DateTimeOffset.UtcNow));
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                }
+            }
+        }
 
         // 2. Perform translation
         string translatedText;
@@ -258,7 +299,7 @@ public class TrilingualFieldAndChatAiService : ITrilingualFieldAndChatAiService
             RequestedByUserId = actor.UserId.ToString(),
             FeatureCode = FieldAiFeatures.ChatFormalization,
             SourceEntityType = "ProjectChatMessage",
-            SourceEntityId = request.MessageId,
+            SourceEntityId = translationCacheKey,
             OutputKind = "ChatTranslation",
             OutputJson = JsonSerializer.Serialize(new { translatedText, originalText = textToTranslate, sourceLocale, targetLocale }),
             SummaryText = translatedText,
@@ -323,6 +364,43 @@ public class TrilingualFieldAndChatAiService : ITrilingualFieldAndChatAiService
 
         var draftText = request.DraftText.Trim();
         var targetLocale = NormalizeLocale(request.TargetLocale ?? "en");
+        var formalizeCacheKey = ComputeCacheKey($"fm:{targetLocale}:{draftText}");
+
+        // 0. Check PostgreSQL AiOutputs cache before calling Gemini
+        var cachedFormalizeJson = await _store.FindCachedOutputJsonAsync(
+            projectId,
+            "ChatFormalization",
+            "v1.0-chat-formalize",
+            formalizeCacheKey,
+            cancellationToken);
+        if (!string.IsNullOrWhiteSpace(cachedFormalizeJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(cachedFormalizeJson);
+                if (doc.RootElement.TryGetProperty("formalizedText", out var ft) && ft.ValueKind == JsonValueKind.String)
+                {
+                    var cachedText = ft.GetString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(cachedText))
+                    {
+                        return AiOperationResult<FormalizeChatDraftResponse>.Success(new FormalizeChatDraftResponse(
+                            JobId: "cache_" + formalizeCacheKey,
+                            OutputId: "cache_" + formalizeCacheKey,
+                            ProjectId: projectId,
+                            FormalizedText: cachedText,
+                            OriginalDraft: draftText,
+                            TargetLocale: targetLocale,
+                            ReviewState: "PendingReview",
+                            HumanReviewRequired: true,
+                            AutoSent: false,
+                            CreatedAt: DateTimeOffset.UtcNow));
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
 
         // 1. Perform formalization
         var formalizedText = await FormalizeCoreAsync(draftText, targetLocale, cancellationToken);
@@ -358,7 +436,7 @@ public class TrilingualFieldAndChatAiService : ITrilingualFieldAndChatAiService
             RequestedByUserId = actor.UserId.ToString(),
             FeatureCode = FieldAiFeatures.ChatFormalization,
             SourceEntityType = "ChatDraft",
-            SourceEntityId = threadId,
+            SourceEntityId = formalizeCacheKey,
             OutputKind = "ChatFormalization",
             OutputJson = JsonSerializer.Serialize(new { formalizedText, originalDraft = draftText, targetLocale }),
             SummaryText = formalizedText,
@@ -454,6 +532,80 @@ public class TrilingualFieldAndChatAiService : ITrilingualFieldAndChatAiService
                 "Gemini Vision AI is not configured on the server. Configure BuildZync:Gemini:ApiKey and restart the backend.");
         }
 
+        var stageContext = string.IsNullOrWhiteSpace(request.StageHint)
+            ? $"{summary.StagePhase} — {summary.MilestoneTitle}"
+            : request.StageHint.Trim();
+
+        const string visionPromptVersion = "v2.0-gemini-vision-visual-precheck";
+        var isTaskScoped = normalizedTaskId is not null;
+        var visionOutputKind = isTaskScoped ? "TaskVisualPrecheck" : "MilestoneVisualPrecheck";
+        var visionSourceEntityId = isTaskScoped ? normalizedTaskId! : milestoneId;
+        var photoHash = ComputeCacheKey(
+            $"{visionSourceEntityId}|{stageContext}|{string.Join("|", photoRefs.OrderBy(p => p, StringComparer.Ordinal))}");
+
+        // Check PostgreSQL AiOutputs cache for identical photo set + stageContext
+        var cachedVisionJson = await _store.FindCachedOutputJsonAsync(
+            projectId,
+            visionOutputKind,
+            visionPromptVersion,
+            visionSourceEntityId,
+            cancellationToken);
+        if (!string.IsNullOrWhiteSpace(cachedVisionJson))
+        {
+            try
+            {
+                using var cachedDoc = JsonDocument.Parse(cachedVisionJson);
+                var cRoot = cachedDoc.RootElement;
+                if (cRoot.TryGetProperty("photoHash", out var ph)
+                    && ph.ValueKind == JsonValueKind.String
+                    && string.Equals(ph.GetString(), photoHash, StringComparison.Ordinal)
+                    && cRoot.TryGetProperty("readinessScore", out var cScore)
+                    && cScore.TryGetInt32(out var cachedScore))
+                {
+                    var cSummary = cRoot.TryGetProperty("summaryText", out var cSt) ? cSt.GetString() ?? string.Empty : string.Empty;
+                    var cAlign = cRoot.TryGetProperty("stageContextAlignment", out var cAl) ? cAl.GetString() ?? cSummary : cSummary;
+                    var cDisclaimer = cRoot.TryGetProperty("disclaimer", out var cDisc)
+                        ? cDisc.GetString() ?? "Visual photo aid only — not structural certification. Final acceptance remains with Project Owner."
+                        : "Visual photo aid only — not structural certification. Final acceptance remains with Project Owner.";
+                    var cItems = new List<VisualCheckPointDto>();
+                    if (cRoot.TryGetProperty("checkItems", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in arr.EnumerateArray())
+                        {
+                            var cat = el.TryGetProperty("Category", out var c1) ? c1.GetString() : (el.TryGetProperty("category", out var c2) ? c2.GetString() : null);
+                            var obs = el.TryGetProperty("Observation", out var o1) ? o1.GetString() : (el.TryGetProperty("observation", out var o2) ? o2.GetString() : null);
+                            var pass = (el.TryGetProperty("Passed", out var p1) && p1.ValueKind == JsonValueKind.True)
+                                || (el.TryGetProperty("passed", out var p2) && p2.ValueKind == JsonValueKind.True);
+                            if (!string.IsNullOrWhiteSpace(cat) && !string.IsNullOrWhiteSpace(obs))
+                            {
+                                cItems.Add(new VisualCheckPointDto(cat!, obs!, pass));
+                            }
+                        }
+                    }
+
+                    if (cItems.Count > 0 && !string.IsNullOrWhiteSpace(cSummary))
+                    {
+                        return AiOperationResult<VisualMilestonePrecheckResponse>.Success(new VisualMilestonePrecheckResponse(
+                            JobId: "cache_" + photoHash,
+                            OutputId: "cache_" + photoHash,
+                            ProjectId: projectId,
+                            MilestoneId: milestoneId,
+                            ReadinessScore: cachedScore,
+                            Summary: cSummary,
+                            StageContextAlignment: cAlign,
+                            CheckItems: cItems,
+                            Disclaimer: cDisclaimer,
+                            HumanReviewRequired: true,
+                            AutoApproved: false,
+                            CreatedAt: DateTimeOffset.UtcNow));
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
         var mediaImages = await _store.ResolveEvidenceImagesAsync(proj.Id, photoRefs, cancellationToken);
         if (mediaImages.Count == 0)
         {
@@ -461,10 +613,6 @@ public class TrilingualFieldAndChatAiService : ITrilingualFieldAndChatAiService
                 "invalid-request",
                 "Uploaded photo bytes could not be read for AI Vision analysis. Upload a valid JPG, PNG, or WebP site photo.");
         }
-
-        var stageContext = string.IsNullOrWhiteSpace(request.StageHint)
-            ? $"{summary.StagePhase} — {summary.MilestoneTitle}"
-            : request.StageHint.Trim();
 
         var visionPrompt = $@"Inspect the attached {mediaImages.Count} uploaded image(s) for construction milestone '{summary.MilestoneTitle}' and work item context '{stageContext}'.
 
@@ -490,6 +638,7 @@ Respond strictly with valid JSON (no markdown fences):
             audioBase64: null,
             audioMimeType: null,
             mediaAttachments: mediaImages,
+            maxOutputTokens: 700,
             cancellationToken: cancellationToken);
 
         if (string.IsNullOrWhiteSpace(visionRaw) || !TryParseVisionPrecheck(visionRaw, stageContext, out var readinessScore, out var summaryText, out var stageAlignment, out var checkItems))
@@ -507,8 +656,6 @@ Respond strictly with valid JSON (no markdown fences):
         var now = DateTimeOffset.UtcNow;
         var jobId = "job_" + Guid.NewGuid().ToString("N");
         var outputId = "out_" + Guid.NewGuid().ToString("N");
-        var isTaskScoped = normalizedTaskId is not null;
-        const string visionPromptVersion = "v2.0-gemini-vision-visual-precheck";
 
         var jobRun = new AiJobRun
         {
@@ -522,7 +669,7 @@ Respond strictly with valid JSON (no markdown fences):
             Status = "Succeeded",
             CompletedAt = now,
             SourceEntityType = isTaskScoped ? "ProjectTask" : "Milestone",
-            SourceEntityId = isTaskScoped ? normalizedTaskId : milestoneId,
+            SourceEntityId = visionSourceEntityId,
             UsageJson = JsonSerializer.Serialize(new { photoCount, stageContext, milestoneId, taskId = normalizedTaskId, model = _gemini.ModelId }),
             CreatedAt = now
         };
@@ -536,9 +683,9 @@ Respond strictly with valid JSON (no markdown fences):
             RequestedByUserId = actor.UserId.ToString(),
             FeatureCode = FieldAiFeatures.VisualMilestonePrecheck,
             SourceEntityType = isTaskScoped ? "ProjectTask" : "Milestone",
-            SourceEntityId = isTaskScoped ? normalizedTaskId : milestoneId,
-            OutputKind = isTaskScoped ? "TaskVisualPrecheck" : "MilestoneVisualPrecheck",
-            OutputJson = JsonSerializer.Serialize(new { milestoneId, taskId = normalizedTaskId, readinessScore, summaryText, stageContextAlignment = stageAlignment, checkItems, disclaimer }),
+            SourceEntityId = visionSourceEntityId,
+            OutputKind = visionOutputKind,
+            OutputJson = JsonSerializer.Serialize(new { photoHash, milestoneId, taskId = normalizedTaskId, readinessScore, summaryText, stageContextAlignment = stageAlignment, checkItems, disclaimer }),
             SummaryText = summaryText,
             ModelId = _gemini.ModelId,
             PromptVersion = visionPromptVersion,
@@ -781,6 +928,10 @@ Text:
             var result = await _gemini.GenerateContentAsync(
                 prompt,
                 systemInstruction: "You are an expert trilingual translator for construction projects in Sri Lanka (English, Tamil, Sinhala).",
+                audioBase64: null,
+                audioMimeType: null,
+                mediaAttachments: null,
+                maxOutputTokens: 320,
                 cancellationToken: cancellationToken);
 
             if (!string.IsNullOrWhiteSpace(result))
@@ -810,6 +961,10 @@ Draft:
             var result = await _gemini.GenerateContentAsync(
                 prompt,
                 systemInstruction: "You are an executive construction communications specialist in Sri Lanka.",
+                audioBase64: null,
+                audioMimeType: null,
+                mediaAttachments: null,
+                maxOutputTokens: 320,
                 cancellationToken: cancellationToken);
 
             if (!string.IsNullOrWhiteSpace(result))
@@ -819,6 +974,12 @@ Draft:
         }
 
         return FallbackFormalize(draftText, targetLocale);
+    }
+
+    private static string ComputeCacheKey(string raw)
+    {
+        var bytes = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw));
+        return Convert.ToHexString(bytes)[..24].ToLowerInvariant();
     }
 
     private static string FallbackTranslate(string text, string source, string target)

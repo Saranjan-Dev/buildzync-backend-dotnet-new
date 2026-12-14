@@ -12,6 +12,9 @@ using BuildZync.Domain.Modules.Organisations;
 using BuildZync.Domain.Modules.Projects;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.Processing;
 using CommercialChatMessage = BuildZync.Domain.Modules.Commercial.ProjectChatMessage;
 using CommercialChatThread = BuildZync.Domain.Modules.Commercial.ProjectChatThread;
 
@@ -20,6 +23,8 @@ namespace BuildZync.Infrastructure.Persistence.AiServices;
 public class EfTrilingualAiStore : ITrilingualAiStore
 {
     private const int MaxVisionImages = 3;
+    private const int MaxVisionDimensionPx = 1024;
+    private const int VisionJpegQuality = 78;
     private const int MaxImageBytes = 8 * 1024 * 1024;
     private static readonly Regex FileDownloadAssetRegex = new(@"/v1/files/(?:dev-download/|uploads/)?([^/?]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -385,7 +390,7 @@ public class EfTrilingualAiStore : ITrilingualAiStore
                             var rawBytes = Convert.FromBase64String(b64);
                             if (rawBytes.Length > 0 && rawBytes.Length <= MaxImageBytes)
                             {
-                                result.Add(new GeminiInlineMedia(mime == "image/jpg" ? "image/jpeg" : mime, b64));
+                                result.Add(CompressForVision(rawBytes, mime == "image/jpg" ? "image/jpeg" : mime));
                                 continue;
                             }
                         }
@@ -428,7 +433,7 @@ public class EfTrilingualAiStore : ITrilingualAiStore
                         var bytes = await _objectStorage.TryReadBytesAsync(asset.ObjectKey, cancellationToken);
                         if (bytes is { Length: > 0 and <= MaxImageBytes })
                         {
-                            result.Add(new GeminiInlineMedia(asset.MimeType.ToLowerInvariant(), Convert.ToBase64String(bytes)));
+                            result.Add(CompressForVision(bytes, asset.MimeType.ToLowerInvariant()));
                         }
                     }
                 }
@@ -436,6 +441,62 @@ public class EfTrilingualAiStore : ITrilingualAiStore
         }
 
         return result;
+    }
+
+    private static GeminiInlineMedia CompressForVision(byte[] rawBytes, string fallbackMime)
+    {
+        try
+        {
+            using var image = Image.Load(rawBytes);
+            var needsResize = image.Width > MaxVisionDimensionPx || image.Height > MaxVisionDimensionPx;
+            if (needsResize)
+            {
+                image.Mutate(ctx => ctx.Resize(new ResizeOptions
+                {
+                    Mode = ResizeMode.Max,
+                    Size = new Size(MaxVisionDimensionPx, MaxVisionDimensionPx)
+                }));
+            }
+
+            using var ms = new MemoryStream();
+            image.Save(ms, new JpegEncoder { Quality = VisionJpegQuality });
+            var compressed = ms.ToArray();
+            if (compressed.Length > 0 && (needsResize || compressed.Length < rawBytes.Length))
+            {
+                return new GeminiInlineMedia("image/jpeg", Convert.ToBase64String(compressed));
+            }
+        }
+        catch
+        {
+            // Fall back to original bytes if image decoding fails (e.g. minimal test fixture bytes)
+        }
+
+        return new GeminiInlineMedia(fallbackMime, Convert.ToBase64String(rawBytes));
+    }
+
+    public async Task<string?> FindCachedOutputJsonAsync(
+        string projectId,
+        string outputKind,
+        string promptVersion,
+        string cacheKey,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(cacheKey))
+        {
+            return null;
+        }
+
+        var resolvedProject = await FindDatabaseProjectAsync(projectId, cancellationToken);
+        var targetProjectId = resolvedProject?.Id ?? projectId;
+
+        return await _db.Set<AiGeneratedOutput>().AsNoTracking()
+            .Where(o => o.ProjectId == targetProjectId
+                && o.OutputKind == outputKind
+                && o.PromptVersion == promptVersion
+                && o.SourceEntityId == cacheKey)
+            .OrderByDescending(o => o.CreatedAt)
+            .Select(o => o.OutputJson)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<VisualMilestonePrecheckResponse?> FindSavedTaskVisualPrecheckAsync(
