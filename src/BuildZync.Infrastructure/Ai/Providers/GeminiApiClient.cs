@@ -23,7 +23,9 @@ public class GeminiOptions
 
     public int TimeoutSeconds { get; set; } = 30;
 
-    public int DefaultMaxOutputTokens { get; set; } = 1024;
+    public int DefaultMaxOutputTokens { get; set; } = 5000;
+
+    public int MinOutputTokensFloor { get; set; } = 5000;
 
     public bool Enabled { get; set; } = true;
 }
@@ -137,9 +139,10 @@ public class GeminiApiClient : IGeminiApiClient
 
             parts.Add(new { text = prompt });
 
-            var effectiveMaxOutputTokens = maxOutputTokens is > 0
-                ? maxOutputTokens.Value
-                : (_options.DefaultMaxOutputTokens > 0 ? _options.DefaultMaxOutputTokens : 1024);
+            var configuredDefault = _options.DefaultMaxOutputTokens > 0 ? _options.DefaultMaxOutputTokens : 5000;
+            var configuredFloor = _options.MinOutputTokensFloor > 0 ? _options.MinOutputTokensFloor : 5000;
+            var requestedTokens = maxOutputTokens is > 0 ? maxOutputTokens.Value : configuredDefault;
+            var effectiveMaxOutputTokens = Math.Max(requestedTokens, configuredFloor);
 
             object payload;
             if (!string.IsNullOrWhiteSpace(systemInstruction))
@@ -255,10 +258,34 @@ public class GeminiApiClient : IGeminiApiClient
                             candidates.GetArrayLength() > 0 &&
                             candidates[0].TryGetProperty("content", out var content) &&
                             content.TryGetProperty("parts", out var respParts) &&
-                            respParts.GetArrayLength() > 0 &&
-                            respParts[0].TryGetProperty("text", out var textProp))
+                            respParts.ValueKind == JsonValueKind.Array &&
+                            respParts.GetArrayLength() > 0)
                         {
-                            return textProp.GetString();
+                            var sb = new System.Text.StringBuilder();
+                            foreach (var part in respParts.EnumerateArray())
+                            {
+                                if (part.TryGetProperty("thought", out var thoughtProp) &&
+                                    thoughtProp.ValueKind == JsonValueKind.True)
+                                {
+                                    continue;
+                                }
+
+                                if (part.TryGetProperty("text", out var textProp) &&
+                                    textProp.ValueKind == JsonValueKind.String)
+                                {
+                                    var piece = textProp.GetString();
+                                    if (!string.IsNullOrEmpty(piece))
+                                    {
+                                        sb.Append(piece);
+                                    }
+                                }
+                            }
+
+                            var combined = sb.ToString();
+                            if (!string.IsNullOrWhiteSpace(combined))
+                            {
+                                return combined;
+                            }
                         }
 
                         _lastErrorMessage = $"Gemini API ({model}) returned an empty or unsupported response.";
