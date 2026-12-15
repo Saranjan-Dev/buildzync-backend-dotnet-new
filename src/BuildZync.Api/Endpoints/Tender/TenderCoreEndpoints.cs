@@ -1304,7 +1304,9 @@ public static class TenderCoreEndpoints
             var isDisclosed = rnd?.TargetBudgetDisclosed ?? false;
             var ownerBudget = isDisclosed && proj?.BaselineBudgetMinorUnits != null ? proj.BaselineBudgetMinorUnits.Value / 100m : (decimal?)null;
             var isActivatedForOrg = proj is not null
-                && string.Equals(proj.Status, "Active", StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(proj.Status, "Active", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(proj.Status, "Handover", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(proj.Status, "Completed", StringComparison.OrdinalIgnoreCase))
                 && string.Equals(proj.AwardedContractorOrgId, inv.OrgId, StringComparison.Ordinal);
 
             return new
@@ -1320,6 +1322,8 @@ public static class TenderCoreEndpoints
                 contractorOrgId = inv.OrgId,
                 contractorName = org?.TradingName ?? string.Empty,
                 isDirectRequest = string.Equals(rnd?.Kind, "Direct", StringComparison.OrdinalIgnoreCase) || string.Equals(rnd?.Kind, "DirectQuotation", StringComparison.OrdinalIgnoreCase),
+                isProjectActivated = isActivatedForOrg,
+                projectStatus = proj?.Status,
                 scopeVersion = scopeVer,
                 acknowledgedScopeVersion = Math.Min(scopeVer, ackedVer),
                 submissionWindowDays = timing.SubmissionWindowDays,
@@ -1365,7 +1369,9 @@ public static class TenderCoreEndpoints
                     }).ToArray()
                 }
             };
-        }).ToArray();
+        })
+        .Where(item => !item.isProjectActivated)
+        .ToArray();
 
         return JsonResult(StatusCodes.Status200OK, new { items = enriched });
     }
@@ -1991,6 +1997,7 @@ public static class TenderCoreEndpoints
 
         var inclusions = new List<string>();
         var exclusions = new List<string>();
+        var attachments = new List<object>();
         if (!string.IsNullOrWhiteSpace(quoteRow?.PaymentTermsText))
         {
             try
@@ -2012,11 +2019,70 @@ public static class TenderCoreEndpoints
                         if (!string.IsNullOrWhiteSpace(val)) exclusions.Add(val);
                     }
                 }
+                if (doc.RootElement.TryGetProperty("attachments", out var attEl) && attEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in attEl.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        var attName = item.TryGetProperty("name", out var nEl) ? nEl.GetString()
+                            : (item.TryGetProperty("fileName", out var fnEl) ? fnEl.GetString() : null);
+                        if (string.IsNullOrWhiteSpace(attName)) continue;
+
+                        var attId = item.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                        var fileAssetId = item.TryGetProperty("fileAssetId", out var faEl) ? faEl.GetString() : null;
+                        var attType = item.TryGetProperty("type", out var tEl) ? tEl.GetString() : null;
+                        var mimeType = item.TryGetProperty("mimeType", out var mtEl) ? mtEl.GetString() : null;
+                        var sizeBytes = item.TryGetProperty("sizeBytes", out var szEl) && szEl.ValueKind == JsonValueKind.Number
+                            ? szEl.GetInt64()
+                            : 0L;
+                        var attUrl = item.TryGetProperty("url", out var uEl) ? uEl.GetString() : null;
+                        var uploadedAt = item.TryGetProperty("uploadedAt", out var upEl) ? upEl.GetString() : null;
+
+                        if (string.IsNullOrWhiteSpace(attUrl) && !string.IsNullOrWhiteSpace(fileAssetId))
+                        {
+                            attUrl = $"/v1/files/{Uri.EscapeDataString(fileAssetId)}/download-url";
+                        }
+
+                        attachments.Add(new
+                        {
+                            id = string.IsNullOrWhiteSpace(attId) ? (fileAssetId ?? Guid.NewGuid().ToString("N")) : attId,
+                            fileAssetId = string.IsNullOrWhiteSpace(fileAssetId) ? null : fileAssetId,
+                            name = attName.Trim(),
+                            fileName = attName.Trim(),
+                            type = string.IsNullOrWhiteSpace(attType) ? "pdf" : attType.Trim(),
+                            mimeType = string.IsNullOrWhiteSpace(mimeType) ? null : mimeType.Trim(),
+                            sizeBytes,
+                            url = attUrl,
+                            uploadedAt = string.IsNullOrWhiteSpace(uploadedAt)
+                                ? (quoteRow.SubmittedAt ?? quoteRow.UpdatedAt).ToString("O")
+                                : uploadedAt
+                        });
+                    }
+                }
             }
             catch (JsonException)
             {
                 // Plain payment terms text
             }
+        }
+
+        if (attachments.Count == 0 && !string.IsNullOrWhiteSpace(quoteRow?.BoqFileUrl))
+        {
+            var rawUrl = quoteRow.BoqFileUrl.Trim();
+            var fallbackName = Path.GetFileName(rawUrl.Split('?')[0]);
+            if (string.IsNullOrWhiteSpace(fallbackName)) fallbackName = "BOQ-Document.pdf";
+            attachments.Add(new
+            {
+                id = $"boq_{quoteRow.Id}",
+                fileAssetId = (string?)null,
+                name = fallbackName,
+                fileName = fallbackName,
+                type = "pdf",
+                mimeType = "application/pdf",
+                sizeBytes = 0L,
+                url = rawUrl,
+                uploadedAt = (quoteRow.SubmittedAt ?? quoteRow.UpdatedAt).ToString("O")
+            });
         }
 
         var clarificationRows = await db.Set<QuotationClarification>().AsNoTracking()
@@ -2087,6 +2153,7 @@ public static class TenderCoreEndpoints
             storedTotalMatchesPricedLines = d.StoredTotalMatchesPricedLines,
             inclusions,
             exclusions,
+            attachments,
             clarificationMessages,
             lines = d.Lines
         });
