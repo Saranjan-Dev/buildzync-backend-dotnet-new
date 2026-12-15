@@ -13,7 +13,11 @@ public class GeminiOptions
 
     public string ApiKey { get; set; } = string.Empty;
 
-    public string Model { get; set; } = "gemini-2.5-flash";
+    public string Model { get; set; } = "gemini-3.5-flash-lite";
+
+    public string[] FallbackModels { get; set; } = [];
+
+    public int MaxTransientRetries { get; set; } = 2;
 
     public string Endpoint { get; set; } = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -176,11 +180,15 @@ public class GeminiApiClient : IGeminiApiClient
                 };
             }
 
-            var candidateModels = new[] { _options.Model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash" }
+            var configuredFallbacks = _options.FallbackModels ?? [];
+            var candidateModels = new[] { _options.Model }
+                .Concat(configuredFallbacks)
                 .Where(m => !string.IsNullOrWhiteSpace(m))
+                .Select(m => m.Trim())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
+            var maxRetries = Math.Clamp(_options.MaxTransientRetries, 0, 3);
             var attemptErrors = new List<string>(candidateModels.Length);
 
             for (var i = 0; i < candidateModels.Length; i++)
@@ -188,65 +196,91 @@ public class GeminiApiClient : IGeminiApiClient
                 var model = candidateModels[i];
                 var url = $"{_options.Endpoint.TrimEnd('/')}/models/{model}:generateContent";
 
-                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                attemptCts.CancelAfter(TimeSpan.FromSeconds(i == 0 ? 28 : 18));
-
-                using var request = new HttpRequestMessage(HttpMethod.Post, url)
+                for (var attempt = 0; attempt <= maxRetries; attempt++)
                 {
-                    Content = JsonContent.Create(payload)
-                };
-                request.Headers.Add("x-goog-api-key", _options.ApiKey);
+                    using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    attemptCts.CancelAfter(TimeSpan.FromSeconds(i == 0 ? 28 : 18));
 
-                try
-                {
-                    using var response = await _httpClient.SendAsync(request, attemptCts.Token);
-                    if (!response.IsSuccessStatusCode)
+                    using var request = new HttpRequestMessage(HttpMethod.Post, url)
                     {
-                        var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                        _logger.LogWarning("Gemini model {Model} returned status code {StatusCode}: {ErrorBody}", model, response.StatusCode, errorBody);
-                        var detail = ExtractGoogleErrorDetail(errorBody);
-                        var attemptMsg = string.IsNullOrWhiteSpace(detail)
-                            ? $"{model}: {(int)response.StatusCode} ({response.StatusCode})"
-                            : $"{model}: {(int)response.StatusCode} - {detail}";
-                        attemptErrors.Add(attemptMsg);
-                        _lastErrorMessage = attemptErrors.Count == 1
-                            ? $"Gemini API ({model}) returned {(int)response.StatusCode}: {detail ?? response.StatusCode.ToString()}."
-                            : string.Join(" | ", attemptErrors);
+                        Content = JsonContent.Create(payload)
+                    };
+                    request.Headers.Add("x-goog-api-key", _options.ApiKey);
 
-                        var isTransientOrDeprecated = (int)response.StatusCode is 404 or 429 or 500 or 502 or 503 or 504;
-                        if (isTransientOrDeprecated && i < candidateModels.Length - 1)
+                    try
+                    {
+                        using var response = await _httpClient.SendAsync(request, attemptCts.Token);
+                        if (!response.IsSuccessStatusCode)
                         {
-                            await Task.Delay(250, cancellationToken);
+                            var statusCode = (int)response.StatusCode;
+                            var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                            _logger.LogWarning(
+                                "Gemini model {Model} (attempt {Attempt}/{TotalAttempts}) returned status code {StatusCode}: {ErrorBody}",
+                                model,
+                                attempt + 1,
+                                maxRetries + 1,
+                                response.StatusCode,
+                                errorBody);
+                            var detail = ExtractGoogleErrorDetail(errorBody);
+                            var attemptMsg = string.IsNullOrWhiteSpace(detail)
+                                ? $"{model}: {statusCode} ({response.StatusCode})"
+                                : $"{model}: {statusCode} - {detail}";
+
+                            var isTransient = statusCode is 429 or 500 or 502 or 503 or 504;
+                            if (isTransient && attempt < maxRetries)
+                            {
+                                var delayMs = 1000 * (attempt + 1);
+                                await Task.Delay(delayMs, cancellationToken);
+                                continue;
+                            }
+
+                            attemptErrors.Add(attemptMsg);
+                            _lastErrorMessage = attemptErrors.Count == 1
+                                ? $"Gemini API ({model}) returned {statusCode}: {detail ?? response.StatusCode.ToString()}."
+                                : string.Join(" | ", attemptErrors);
+
+                            var canFallback = (isTransient || statusCode == 404) && i < candidateModels.Length - 1;
+                            if (canFallback)
+                            {
+                                await Task.Delay(250, cancellationToken);
+                                break;
+                            }
+                            return null;
+                        }
+
+                        var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
+                        using var doc = JsonDocument.Parse(responseJson);
+
+                        if (doc.RootElement.TryGetProperty("candidates", out var candidates) &&
+                            candidates.GetArrayLength() > 0 &&
+                            candidates[0].TryGetProperty("content", out var content) &&
+                            content.TryGetProperty("parts", out var respParts) &&
+                            respParts.GetArrayLength() > 0 &&
+                            respParts[0].TryGetProperty("text", out var textProp))
+                        {
+                            return textProp.GetString();
+                        }
+
+                        _lastErrorMessage = $"Gemini API ({model}) returned an empty or unsupported response.";
+                        _logger.LogWarning("Gemini API ({Model}) returned response without text candidate: {ResponseJson}", model, responseJson);
+                        return null;
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        _logger.LogWarning("Gemini model {Model} timed out (attempt {Attempt}/{TotalAttempts}).", model, attempt + 1, maxRetries + 1);
+                        if (attempt < maxRetries)
+                        {
+                            await Task.Delay(1000 * (attempt + 1), cancellationToken);
                             continue;
                         }
-                        return null;
-                    }
 
-                    var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
-                    using var doc = JsonDocument.Parse(responseJson);
-
-                    if (doc.RootElement.TryGetProperty("candidates", out var candidates) &&
-                        candidates.GetArrayLength() > 0 &&
-                        candidates[0].TryGetProperty("content", out var content) &&
-                        content.TryGetProperty("parts", out var respParts) &&
-                        respParts.GetArrayLength() > 0 &&
-                        respParts[0].TryGetProperty("text", out var textProp))
-                    {
-                        return textProp.GetString();
-                    }
-
-                    _lastErrorMessage = $"Gemini API ({model}) returned an empty or unsupported response.";
-                    _logger.LogWarning("Gemini API ({Model}) returned response without text candidate: {ResponseJson}", model, responseJson);
-                    return null;
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    attemptErrors.Add($"{model}: timed out");
-                    _lastErrorMessage = string.Join(" | ", attemptErrors);
-                    _logger.LogWarning("Gemini model {Model} timed out.", model);
-                    if (i >= candidateModels.Length - 1)
-                    {
-                        return null;
+                        attemptErrors.Add($"{model}: timed out");
+                        _lastErrorMessage = string.Join(" | ", attemptErrors);
+                        if (i >= candidateModels.Length - 1)
+                        {
+                            return null;
+                        }
+                        break;
                     }
                 }
             }

@@ -27,6 +27,7 @@ public sealed class GeminiVaultEmbeddingProvider(
     {
         var key = configuration["BuildZync:Ai:EmbeddingApiKey"]
             ?? configuration["BuildZync:Ai:ApiKey"]
+            ?? configuration["BuildZync:Gemini:ApiKey"]
             ?? configuration["Gemini:ApiKey"];
         return string.IsNullOrWhiteSpace(key) ? null : key.Trim();
     }

@@ -196,6 +196,18 @@ builder.Services.AddCors(options =>
 builder.Services.AddBuildZyncApplication();
 builder.Services.AddBuildZyncObjectStorage(builder.Configuration);
 builder.Services.Configure<GeminiOptions>(builder.Configuration.GetSection(GeminiOptions.SectionName));
+builder.Services.PostConfigure<GeminiOptions>(options =>
+{
+    if (string.IsNullOrWhiteSpace(options.ApiKey))
+    {
+        var fallbackKey = builder.Configuration["Gemini:ApiKey"]
+            ?? builder.Configuration["BuildZync:Ai:ApiKey"];
+        if (!string.IsNullOrWhiteSpace(fallbackKey))
+        {
+            options.ApiKey = fallbackKey.Trim();
+        }
+    }
+});
 builder.Services.AddHttpClient<IGeminiApiClient, GeminiApiClient>();
 
 builder.Services.AddGoogleOidcAuthentication(
