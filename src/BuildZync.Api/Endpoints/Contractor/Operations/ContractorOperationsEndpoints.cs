@@ -1192,6 +1192,76 @@ public static class ContractorOperationsEndpoints
                     });
                 }
             }
+
+            if (!input.IsDraft && baseLkr > 0)
+            {
+                var milestoneRowsForGuard = await db.Set<Milestone>().AsNoTracking()
+                    .Where(m => m.ProjectId == projectId)
+                    .OrderBy(m => m.SequenceOrder)
+                    .ToListAsync(ct);
+                var validMsIds = milestoneRowsForGuard.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+                var defaultMsId = milestoneRowsForGuard
+                    .OrderBy(m => m.Status == "InProgress" ? 0 : 1)
+                    .ThenBy(m => m.SequenceOrder)
+                    .Select(m => m.Id)
+                    .FirstOrDefault() ?? "ms-general";
+
+                var unsettledShifts = await db.Set<AttendanceRecord>().AsNoTracking()
+                    .Where(a => a.ProjectId == projectId && a.IsPresent && a.PayrollSettledAt == null)
+                    .ToListAsync(ct);
+                var workerMap = await db.Set<WorkforceMember>().AsNoTracking()
+                    .Where(w => w.OrgId == orgId)
+                    .ToDictionaryAsync(w => w.Id, ct);
+
+                long unsettledAccruedMinor = 0;
+                foreach (var shift in unsettledShifts)
+                {
+                    var effectiveMsId = !string.IsNullOrWhiteSpace(shift.MilestoneId) && validMsIds.Contains(shift.MilestoneId)
+                        ? shift.MilestoneId
+                        : defaultMsId;
+                    if (!string.Equals(effectiveMsId, milestoneId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    workerMap.TryGetValue(shift.WorkforceMemberId, out var worker);
+                    unsettledAccruedMinor += ComputeAttendanceWage(worker, shift.HoursWorked, shift.OvertimeHours).TotalWageMinorUnits;
+                }
+
+                var settledLaborMinor = await db.Set<ContractorExpense>().AsNoTracking()
+                    .Where(e => e.ProjectId == projectId && e.MilestoneId == milestoneId && e.Category == "Labor")
+                    .SumAsync(e => (long?)e.AmountMinorUnits, ct) ?? 0L;
+
+                var totalEarnedSalaryMinor = unsettledAccruedMinor + settledLaborMinor;
+
+                var alreadyClaimedBaseMinor = await db.Set<MilestoneClaim>().AsNoTracking()
+                    .Where(c => c.ProjectId == projectId
+                        && c.MilestoneId == milestoneId
+                        && c.ClaimType == "LabourDraw"
+                        && c.Status != "Rejected"
+                        && c.Status != "Draft")
+                    .SumAsync(c => (long?)c.BaseAmountMinorUnits, ct) ?? 0L;
+
+                if (totalEarnedSalaryMinor > 0)
+                {
+                    var remainingClaimableBaseMinor = Math.Max(0L, totalEarnedSalaryMinor - alreadyClaimedBaseMinor);
+                    var requestedBaseMinor = baseLkr * 100L;
+                    if (requestedBaseMinor > remainingClaimableBaseMinor)
+                    {
+                        var message = remainingClaimableBaseMinor <= 0
+                            ? $"Salary for \"{milestoneTitle}\" (LKR {totalEarnedSalaryMinor / 100m:N0}) has already been claimed. Log new attendance shifts before submitting another salary claim."
+                            : $"Requested base salary LKR {baseLkr:N0} exceeds remaining unclaimed salary LKR {remainingClaimableBaseMinor / 100m:N0} for \"{milestoneTitle}\".";
+                        return Results.Conflict(new
+                        {
+                            errorCode = "SALARY_ALREADY_CLAIMED",
+                            error = message,
+                            totalEarnedSalaryLkr = totalEarnedSalaryMinor / 100m,
+                            alreadyClaimedSalaryLkr = alreadyClaimedBaseMinor / 100m,
+                            remainingClaimableSalaryLkr = remainingClaimableBaseMinor / 100m
+                        });
+                    }
+                }
+            }
         }
 
         var seq = await db.Set<MilestoneClaim>().CountAsync(c => c.ProjectId == projectId, ct) + 1;
