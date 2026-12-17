@@ -9,7 +9,7 @@ public static class SessionFamilyPolicy
 {
     public static SessionFamilyLimits For(string accountCategory) => accountCategory switch
     {
-        AccountCategories.PlatformAdmin => new(TimeSpan.FromMinutes(15), TimeSpan.FromHours(8), 2),
+        AccountCategories.PlatformAdmin => new(TimeSpan.FromHours(8), TimeSpan.FromHours(24), 5),
         AccountCategories.ProjectOwner or AccountCategories.ContractorPm or AccountCategories.SiteSupervisor =>
             new(TimeSpan.FromDays(7), TimeSpan.FromDays(30), int.MaxValue),
         _ => throw new InvalidOperationException("The account category is not eligible for a session family.")

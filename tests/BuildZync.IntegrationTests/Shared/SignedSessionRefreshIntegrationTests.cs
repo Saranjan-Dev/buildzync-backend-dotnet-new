@@ -584,8 +584,8 @@ public sealed class SignedSessionRefreshIntegrationTests
         Assert.False(adminExpiredMfa.Success);
         Assert.Equal(SessionCreationRejection.MfaAssuranceExpired, adminExpiredMfa.Rejection);
 
-        // 5. Admin with valid MFA assurance -> 2 succeed (Admin limit is 2)
-        for (int i = 0; i < 2; i++)
+        // 5. Admin with valid MFA assurance -> 5 succeed (Admin limit is 5)
+        for (int i = 0; i < 5; i++)
         {
             var adminOk = await service.CreateSessionAsync(new TrustedSessionCreationCommand(
                 UserId: adminUser.Id,
@@ -595,15 +595,15 @@ public sealed class SignedSessionRefreshIntegrationTests
 
             Assert.True(adminOk.Success);
             Assert.NotNull(adminOk.AccessToken);
-            Assert.True(Math.Abs((adminOk.FamilyExpiresAt!.Value - now.AddHours(8)).TotalSeconds) < 5);
-            Assert.True(Math.Abs((adminOk.IdleExpiresAt!.Value - now.AddMinutes(15)).TotalSeconds) < 5);
+            Assert.True(Math.Abs((adminOk.FamilyExpiresAt!.Value - now.AddHours(24)).TotalSeconds) < 5);
+            Assert.True(Math.Abs((adminOk.IdleExpiresAt!.Value - now.AddHours(8)).TotalSeconds) < 5);
 
             // Verify JWT has "amr": "mfa"
             var jwt = new JsonWebTokenHandler().ReadJsonWebToken(adminOk.AccessToken);
             Assert.Equal("mfa", jwt.GetClaim("amr")?.Value);
         }
 
-        // 6. 3rd session family for Admin -> Rejection.ActiveFamilyLimitReached
+        // 6. 6th session family for Admin -> Rejection.ActiveFamilyLimitReached
         var adminLimitExceeded = await service.CreateSessionAsync(new TrustedSessionCreationCommand(
             UserId: adminUser.Id,
             ClientPlatform: "Angular",

@@ -540,7 +540,7 @@ public sealed class TrustedSessionCreationFailureSafetyTests : IDisposable
         await db.SaveChangesAsync();
 
         var now = DateTimeOffset.UtcNow;
-        for (var i = 0; i < 2; i++)
+        for (var i = 0; i < 5; i++)
         {
             db.Set<AuthSession>().Add(new AuthSession
             {
@@ -548,11 +548,11 @@ public sealed class TrustedSessionCreationFailureSafetyTests : IDisposable
                 UserId = admin.Id,
                 FamilyId = $"fam_adm_{i}",
                 RefreshTokenHash = $"adm_hash_{i}",
-                CreatedAt = now.AddMinutes(-(20 - i * 5)),
-                LastUsedAt = now.AddMinutes(-(10 - i * 5)),
-                ExpiresAt = now.AddMinutes(10),
-                FamilyExpiresAt = now.AddHours(7),
-                MfaVerifiedAt = now.AddMinutes(-20),
+                CreatedAt = now.AddMinutes(-(50 - i * 5)),
+                LastUsedAt = now.AddMinutes(-(30 - i * 5)),
+                ExpiresAt = now.AddHours(7),
+                FamilyExpiresAt = now.AddHours(23),
+                MfaVerifiedAt = now.AddMinutes(-50),
                 UserTokenVersion = admin.TokenVersion
             });
         }
@@ -589,7 +589,7 @@ public sealed class TrustedSessionCreationFailureSafetyTests : IDisposable
             .Select(s => s.FamilyId)
             .Distinct()
             .ToListAsync();
-        Assert.Equal(2, activeFamilies.Count);
+        Assert.Equal(5, activeFamilies.Count);
         Assert.Contains(replaceResult.FamilyId, activeFamilies);
         Assert.Contains("fam_adm_1", activeFamilies);
     }

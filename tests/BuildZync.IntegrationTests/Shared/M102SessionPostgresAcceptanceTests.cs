@@ -142,8 +142,11 @@ public sealed class M102SessionPostgresAcceptanceTests
             db.Set<AuthSession>().Add(TestSession(owner.Id, "fam_m102_" + Guid.NewGuid().ToString("N"),
                 "refresh_owner_" + Guid.NewGuid().ToString("N"), now.AddMinutes(-index), now.AddDays(6), null));
         }
-        db.Set<AuthSession>().Add(TestSession(admin.Id, "fam_m102_" + Guid.NewGuid().ToString("N"),
-            "refresh_admin_" + Guid.NewGuid().ToString("N"), now, now.AddMinutes(14), null));
+        for (var index = 0; index < 4; index++)
+        {
+            db.Set<AuthSession>().Add(TestSession(admin.Id, "fam_m102_" + Guid.NewGuid().ToString("N"),
+                "refresh_admin_" + Guid.NewGuid().ToString("N"), now.AddMinutes(-index), now.AddHours(7), null));
+        }
         await db.SaveChangesAsync();
 
         try
@@ -165,14 +168,14 @@ public sealed class M102SessionPostgresAcceptanceTests
             Assert.False(await workspace.TryCreateFamilyAsync(adminNoMfa));
 
             var adminFamily = TestSession(admin.Id, "fam_m102_" + Guid.NewGuid().ToString("N"),
-                "refresh_admin_new_" + Guid.NewGuid().ToString("N"), now, now.AddHours(8), null);
+                "refresh_admin_new_" + Guid.NewGuid().ToString("N"), now, now.AddHours(24), null);
             adminFamily.MfaVerifiedAt = now.AddMinutes(-1);
             Assert.True(await workspace.TryCreateFamilyAsync(adminFamily));
-            Assert.Equal(adminFamily.CreatedAt.AddHours(8), adminFamily.FamilyExpiresAt);
-            Assert.Equal(adminFamily.CreatedAt.AddMinutes(15), adminFamily.ExpiresAt);
+            Assert.Equal(adminFamily.CreatedAt.AddHours(24), adminFamily.FamilyExpiresAt);
+            Assert.Equal(adminFamily.CreatedAt.AddHours(8), adminFamily.ExpiresAt);
 
             var adminLimit = TestSession(admin.Id, "fam_m102_" + Guid.NewGuid().ToString("N"),
-                "refresh_admin_limit_" + Guid.NewGuid().ToString("N"), now, now.AddHours(8), null);
+                "refresh_admin_limit_" + Guid.NewGuid().ToString("N"), now, now.AddHours(24), null);
             adminLimit.MfaVerifiedAt = now;
             Assert.False(await workspace.TryCreateFamilyAsync(adminLimit));
         }
@@ -252,16 +255,19 @@ public sealed class M102SessionPostgresAcceptanceTests
         admin.AccountCategory = AccountCategories.PlatformAdmin;
         admin.MfaEnabled = true;
         db.Users.Add(admin);
-        var existingAdminFamily = TestSession(
-            admin.Id,
-            "fam_m102_admin_existing_" + Guid.NewGuid().ToString("N"),
-            "refresh_m102_admin_existing_" + Guid.NewGuid().ToString("N"),
-            now,
-            now.AddHours(7),
-            null,
-            mfaVerifiedAt: now.AddMinutes(-1));
-        existingAdminFamily.FamilyExpiresAt = now.AddHours(8);
-        db.Set<AuthSession>().Add(existingAdminFamily);
+        for (var index = 0; index < 4; index++)
+        {
+            var existingAdminFamily = TestSession(
+                admin.Id,
+                "fam_m102_admin_existing_" + Guid.NewGuid().ToString("N"),
+                "refresh_m102_admin_existing_" + Guid.NewGuid().ToString("N"),
+                now.AddMinutes(-index),
+                now.AddHours(7),
+                null,
+                mfaVerifiedAt: now.AddMinutes(-1));
+            existingAdminFamily.FamilyExpiresAt = now.AddHours(24);
+            db.Set<AuthSession>().Add(existingAdminFamily);
+        }
         await db.SaveChangesAsync();
 
         using var barrier = new Barrier(2);
@@ -296,7 +302,7 @@ public sealed class M102SessionPostgresAcceptanceTests
                 .Select(session => session.FamilyId)
                 .Distinct()
                 .CountAsync();
-            Assert.Equal(2, activeFamilyCount);
+            Assert.Equal(5, activeFamilyCount);
         }
         finally
         {

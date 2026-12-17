@@ -34,15 +34,15 @@ public class M1FoundationTests
         Assert.Equal(TimeSpan.FromDays(30), standard.AbsoluteLifetime);
         Assert.Equal(int.MaxValue, standard.MaximumActiveFamilies);
         var admin = SessionFamilyPolicy.For(AccountCategories.PlatformAdmin);
-        Assert.Equal(TimeSpan.FromMinutes(15), admin.IdleLifetime);
-        Assert.Equal(TimeSpan.FromHours(8), admin.AbsoluteLifetime);
-        Assert.Equal(2, admin.MaximumActiveFamilies);
+        Assert.Equal(TimeSpan.FromHours(8), admin.IdleLifetime);
+        Assert.Equal(TimeSpan.FromHours(24), admin.AbsoluteLifetime);
+        Assert.Equal(5, admin.MaximumActiveFamilies);
 
         var absolute = SessionFamilyPolicy.AbsoluteExpiry(AccountCategories.ProjectOwner, Now);
         Assert.Equal(Now.AddDays(30), absolute);
         Assert.Equal(absolute, SessionFamilyPolicy.IdleExpiry(AccountCategories.ProjectOwner, Now.AddDays(29), absolute));
-        Assert.True(SessionFamilyPolicy.CanAddFamily(AccountCategories.PlatformAdmin, 1));
-        Assert.False(SessionFamilyPolicy.CanAddFamily(AccountCategories.PlatformAdmin, 2));
+        Assert.True(SessionFamilyPolicy.CanAddFamily(AccountCategories.PlatformAdmin, 4));
+        Assert.False(SessionFamilyPolicy.CanAddFamily(AccountCategories.PlatformAdmin, 5));
         Assert.True(SessionFamilyPolicy.CanAddFamily(AccountCategories.ProjectOwner, 5));
         Assert.True(SessionFamilyPolicy.CanAddFamily(AccountCategories.ProjectOwner, 100));
     }

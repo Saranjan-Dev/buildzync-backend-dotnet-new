@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Runtime.Versioning;
@@ -63,7 +63,7 @@ public sealed class BuildZyncAccessTokenTests
         Assert.False(string.IsNullOrWhiteSpace(token.GetClaim("jti")?.Value));
         Assert.False(token.TryGetPayloadValue<string>("role", out _));
         Assert.True(BuildZyncJwtValidation.HasRequiredSessionClaims(token));
-        Assert.Equal(now.AddMinutes(15), issued.ExpiresAt);
+        Assert.Equal(now.AddHours(24), issued.ExpiresAt);
         Assert.Equal("at+jwt", issued.TokenType);
         Assert.Equal(SecurityAlgorithms.RsaSha256, material.SigningCredentials.Algorithm);
 
@@ -93,7 +93,7 @@ public sealed class BuildZyncAccessTokenTests
         var verifiedAdmin = admin with { ServerVerifiedMfa = true };
         var issued = BuildZyncAccessTokenFactory.Create(verifiedAdmin, Issuer, material, now);
 
-        Assert.Equal(now.AddMinutes(5), issued.ExpiresAt);
+        Assert.Equal(now.AddHours(8), issued.ExpiresAt);
         var adminToken = new JsonWebTokenHandler().ReadJsonWebToken(issued.Value);
         Assert.Equal("mfa", adminToken.GetClaim("amr")?.Value);
     }
@@ -143,7 +143,7 @@ public sealed class BuildZyncAccessTokenTests
     {
         using var rsa = RSA.Create(3072);
         var handler = new JsonWebTokenHandler();
-        var expired = BuildZyncAccessTokenFactory.Create(Owner(), Issuer, SigningMaterial(rsa), Now.AddMinutes(-30));
+        var expired = BuildZyncAccessTokenFactory.Create(Owner(), Issuer, SigningMaterial(rsa), Now.AddHours(-25));
         var expiredResult = await handler.ValidateTokenAsync(
             expired.Value,
             BuildZyncJwtValidation.CreateParameters(Issuer, [new RsaSecurityKey(rsa) { KeyId = KeyId }]));

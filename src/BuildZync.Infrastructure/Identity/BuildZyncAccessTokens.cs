@@ -16,9 +16,9 @@ public static class BuildZyncAccessTokenPolicy
 
     public static TimeSpan LifetimeFor(string accountCategory) => accountCategory switch
     {
-        AccountCategories.PlatformAdmin => TimeSpan.FromMinutes(5),
+        AccountCategories.PlatformAdmin => TimeSpan.FromHours(8),
         AccountCategories.ProjectOwner or AccountCategories.ContractorPm or AccountCategories.SiteSupervisor =>
-            TimeSpan.FromMinutes(15),
+            TimeSpan.FromHours(24),
         _ => throw new InvalidOperationException("The account category is not eligible for an access session.")
     };
 
