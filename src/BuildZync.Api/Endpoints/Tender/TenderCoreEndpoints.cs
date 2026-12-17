@@ -622,7 +622,9 @@ public static class TenderCoreEndpoints
             return url;
         }
 
-        var path = $"/v1/public/contractors/{Uri.EscapeDataString(organisationId)}/media/{kind}";
+        var hashBytes = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url));
+        var versionTag = Convert.ToHexString(hashBytes.AsSpan(0, 4)).ToLowerInvariant();
+        var path = $"/v1/public/contractors/{Uri.EscapeDataString(organisationId)}/media/{kind}?v={versionTag}";
         return request.Host.HasValue
             ? $"{request.Scheme}://{request.Host.Value}{path}"
             : path;

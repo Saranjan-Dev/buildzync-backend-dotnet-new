@@ -229,9 +229,15 @@ public static class RealtimeEventEndpoints
             topics.Add("agreements");
             topics.Add("tenders");
         }
+        if (lower.Contains("/company") || lower.Contains("/profile") || lower.Contains("/portfolio")
+            || lower.Contains("/contractor/verification") || lower.Contains("/contractors"))
+        {
+            topics.Add("contractors");
+        }
         if (lower.Contains("/verification") || lower.Contains("/admin/"))
         {
             topics.Add("verification");
+            topics.Add("contractors");
             topics.Add("notifications");
         }
         if (lower.Contains("/staff"))
